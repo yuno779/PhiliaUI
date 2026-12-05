@@ -1,6 +1,7 @@
 package com.github.bunnyi116.malilibui.mixin;
 
 import com.github.bunnyi116.malilibui.gui.ConfigListStyler;
+import com.github.bunnyi116.malilibui.gui.ConfigScreenManager;
 import com.github.bunnyi116.malilibui.config.UiConfigs;
 import fi.dy.masa.malilib.gui.widgets.WidgetConfigOption;
 import fi.dy.masa.malilib.render.GuiContext;
@@ -14,7 +15,8 @@ public abstract class WidgetConfigOptionMixin {
     @Inject(method = "render", at = @At("HEAD"))
     private void malilibui$drawRowBackground(GuiContext ctx, int mouseX, int mouseY,
                                              boolean selected, CallbackInfo ci) {
-        if (!UiConfigs.General.ENABLED.getBooleanValue()) {
+        if (!UiConfigs.General.ENABLED.getBooleanValue()
+                || ConfigScreenManager.isHanaPrinterScreenActive()) {
             return;
         }
 

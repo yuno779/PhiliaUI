@@ -22,7 +22,8 @@ public abstract class GuiScrollBarMixin {
     private void malilibui$themeScrollbar(GuiContext ctx, int mouseX, int mouseY, float partialTicks,
                                           int xPosition, int yPosition, int width, int height,
                                           int totalHeight, CallbackInfo ci) {
-        if (!UiConfigs.General.ENABLED.getBooleanValue()) {
+        if (!UiConfigs.General.ENABLED.getBooleanValue()
+                || ConfigScreenManager.isHanaPrinterScreenActive()) {
             return;
         }
 

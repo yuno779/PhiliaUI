@@ -63,6 +63,8 @@ public final class ConfigScreenManager {
     private static final Map<ButtonBase, Boolean> TAB_WRAPPED = new java.util.WeakHashMap<>();
     /** Hana 版 Litematica Printer（新 UI）内部页面保持原生布局，侧栏入口仍可跳转。 */
     private static final String HANA_PRINTER_MOD_ID = "litematica-printer";
+    /** r1 起外层包装模组的 id；子模组仍是 litematica-printer，这里一并识别。 */
+    private static final String HANA_PRINTER_WRAPPER_MOD_ID = "litematica-printer-wrapper";
     /** beta 版本线：beta29 起为新 UI；bunnyi 用 1.2.4-bunnyi116，不含 beta 标记。 */
     private static final String HANA_BETA_MARKER = "beta";
     private static final int HANA_BETA_MIN = 29;
@@ -302,11 +304,24 @@ public final class ConfigScreenManager {
 
     /** 排除 Hana beta29 及以后的打印机（新 UI）；旧版 Hana、dev446、bunnyi 等继续适配。 */
     private static boolean isUnstyledPrinter(GuiBase screen) {
-        if (!(screen instanceof GuiConfigsBase configs)) {
+        if (!(screen instanceof GuiConfigsBase configs) || !isHanaPrinterInstalled()) {
             return false;
         }
 
-        return HANA_PRINTER_MOD_ID.equals(configs.getModId()) && isHanaPrinterInstalled();
+        // r1 外层包装模组可能让 getModId() 返回非预期值；类名兜底，避免误接管。
+        return isHanaPrinterModId(configs.getModId())
+                || screen.getClass().getName().startsWith("me.aleksilassila.litematica.printer.gui");
+    }
+
+    /** 外层包装 id 与子模组 id 都算 Hana 打印机。 */
+    private static boolean isHanaPrinterModId(String modId) {
+        return HANA_PRINTER_MOD_ID.equals(modId) || HANA_PRINTER_WRAPPER_MOD_ID.equals(modId);
+    }
+
+    /** 当前屏幕是否为需要完全放手的 Hana 新 UI 打印机页面。 */
+    public static boolean isHanaPrinterScreenActive() {
+        Screen current = GuiUtils.getCurrentScreen();
+        return current instanceof GuiBase gui && isUnstyledPrinter(gui);
     }
 
     /**
@@ -317,10 +332,11 @@ public final class ConfigScreenManager {
      */
     public static boolean isHanaPrinterInstalled() {
         if (hanaPrinterDetected == null) {
-            hanaPrinterDetected = FabricLoader.getInstance().getModContainer(HANA_PRINTER_MOD_ID)
+            hanaPrinterDetected = FabricLoader.getInstance().getAllMods().stream()
+                    .filter(container -> isHanaPrinterModId(container.getMetadata().getId()))
                     .map(container -> isNewUiHanaVersion(
                             container.getMetadata().getVersion().getFriendlyString()))
-                    .orElse(false);
+                    .reduce(false, (a, b) -> a || b);
         }
 
         return hanaPrinterDetected;

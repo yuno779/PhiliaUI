@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import fi.dy.masa.malilib.gui.GuiConfigsBase.ConfigOptionWrapper;
 import fi.dy.masa.malilib.gui.widgets.WidgetListConfigOptions;
 
+import com.github.bunnyi116.malilibui.gui.ConfigScreenManager;
 import com.github.bunnyi116.malilibui.mixin.accessor.WidgetListBaseAccessor;
 import com.github.bunnyi116.malilibui.mixin.accessor.WidgetListConfigOptionsBaseAccessor;
 
@@ -28,6 +29,11 @@ public abstract class WidgetListConfigOptionsMixin {
                             "getMaxNameLengthWrapped(Ljava/util/List;)I"))
     private int malilibui$stableLabelWidth(WidgetListConfigOptions list,
                                            List<ConfigOptionWrapper> visibleEntries) {
+        // Hana 新 UI 打印机自带经过计算的标签宽度；强行套用适配界面的列宽会挤歪整张表。
+        if (ConfigScreenManager.isHanaPrinterScreenActive()) {
+            return list.getMaxNameLengthWrapped(visibleEntries);
+        }
+
         Collection<?> allEntries = ((WidgetListBaseAccessor) list).malilibui$getAllEntries();
 
         if (allEntries == null || allEntries.isEmpty()) {

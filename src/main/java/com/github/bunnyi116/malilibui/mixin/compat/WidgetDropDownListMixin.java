@@ -1,5 +1,6 @@
 package com.github.bunnyi116.malilibui.mixin.compat;
 
+import com.github.bunnyi116.malilibui.gui.ConfigScreenManager;
 import com.github.bunnyi116.malilibui.mixin.accessor.WidgetDropDownListAccessor;
 import fi.dy.masa.malilib.gui.widgets.WidgetDropDownList;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,7 +19,8 @@ public abstract class WidgetDropDownListMixin {
     private void malilibui$expandClickArea(int mouseX, int mouseY, CallbackInfoReturnable<Boolean> cir) {
         WidgetDropDownList<?> self = (WidgetDropDownList<?>) (Object) this;
 
-        if (!((WidgetDropDownListAccessor) self).malilibui$isOpen()) {
+        if (!((WidgetDropDownListAccessor) self).malilibui$isOpen()
+                || ConfigScreenManager.isHanaPrinterScreenActive()) {
             return;
         }
 
