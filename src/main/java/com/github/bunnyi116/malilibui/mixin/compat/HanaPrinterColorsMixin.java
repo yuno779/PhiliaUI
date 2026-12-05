@@ -12,7 +12,7 @@ import com.github.bunnyi116.malilibui.gui.ConfigScreenManager;
 import fi.dy.masa.malilib.gui.GuiBase;
 
 /**
- * Hana 版打印机（beta29+ / dev447+ 的新 UI）原生界面使用墨绿色点缀；这里只把颜色换成 Philia UI 的粉色，
+ * Hana 版打印机（beta29+ / dev447+ / r1+ 的新 UI）原生界面使用墨绿色点缀；这里只把颜色换成 Philia UI 的粉色，
  * 不移动任何控件，也不改变控件的尺寸与绘制方式。
  *
  * <p>仅在新 UI 的 Hana 打印机存在时生效，旧版 Hana、dev446 及更早、bunnyi 等其它版本保持原样。</p>
