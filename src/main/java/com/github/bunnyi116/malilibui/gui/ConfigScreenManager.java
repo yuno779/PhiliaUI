@@ -98,6 +98,11 @@ public final class ConfigScreenManager {
     private static final int RENDER_LAYER_CONTROLS_X = 10;
     private static final int RENDER_LAYER_CONTROLS_Y = 60;
 
+    /** 形状编辑器顶部控件（显示名称等）的原生起始 Y。 */
+    private static final int SHAPE_EDITOR_TOP_Y = 20;
+    /** 距屏幕底部小于该高度的控件属于底部锚定，不应套用顶部基准位移。 */
+    private static final int BOTTOM_ANCHOR_MARGIN = 100;
+
     /**
      * 内容“凹槽”面板在受管控件边界外扩的像素数。
      */
@@ -556,9 +561,18 @@ public final class ConfigScreenManager {
     private static int TREE_SCROLL;
     private static boolean PRESERVE_TREE_SCROLL;
     private static String SUPPRESS_AUTO_SCROLL_MOD;
+    /** 上次“自动滚动到当前 mod”的 modId（跨界面共享）。进入同 mod 的子界面（形状/渲染层
+     *  编辑页）或 mod 内 tab 切换时不重置，从而避免重复置顶；只有真正切换 mod 才触发。 */
+    private static String AUTO_SCROLL_MOD_ID;
 
     public static int getSavedTreeScroll() {
         return TREE_SCROLL;
+    }
+
+    /** GUI 被关闭（setScreen(null)）时重置，让下次通过快捷键/ModMenu 重新打开时
+     *  恢复“自动滚动到当前 mod”的置顶行为。 */
+    public static void onScreenClosed() {
+        AUTO_SCROLL_MOD_ID = null;
     }
 
     private static void setTreeScroll(ConfigScreenState state, int value) {
@@ -650,13 +664,18 @@ public final class ConfigScreenManager {
 
         if (SUPPRESS_AUTO_SCROLL_MOD != null && SUPPRESS_AUTO_SCROLL_MOD.equals(currentModId)) {
             setTreeScroll(state, TREE_SCROLL);
-            state.autoScrollModId = currentModId;
+            AUTO_SCROLL_MOD_ID = currentModId;
             SUPPRESS_AUTO_SCROLL_MOD = null;
-        }
-
-        if (PRESERVE_TREE_SCROLL) {
+        } else if (PRESERVE_TREE_SCROLL) {
             setTreeScroll(state, TREE_SCROLL);
+            // 记住当前 mod，避免随后的 auto-scroll 判定把刚恢复的滚动又覆盖成置顶
+            // （否则 mod 内点侧栏 tab 进入子界面会触发侧栏置顶）。
+            AUTO_SCROLL_MOD_ID = currentModId;
             PRESERVE_TREE_SCROLL = false;
+        } else if (currentModId.equals(AUTO_SCROLL_MOD_ID)) {
+            // 同 mod 的子界面（如点形状“配置”进入编辑页）：新界面实例的 treeScroll
+            // 初始为 0，若不恢复会跳到侧栏顶部；这里恢复全局滚动位置保持不动。
+            setTreeScroll(state, TREE_SCROLL);
         }
 
         if (!state.autoExpanded) {
@@ -682,7 +701,7 @@ public final class ConfigScreenManager {
         int viewH = bottom - layout.navY;
         int maxScroll = Math.max(0, totalH - viewH);
 
-        if (!currentModId.equals(state.autoScrollModId)) {
+        if (!currentModId.equals(AUTO_SCROLL_MOD_ID)) {
             int acc = 0;
             int targetTop = 0;
             for (ModTree.ModEntry entry : entries) {
@@ -698,7 +717,7 @@ public final class ConfigScreenManager {
             setTreeScroll(state, Math.min(targetTop, maxScroll));
             // Wait for the full tree before marking auto-scroll as handled.
             if (maxScroll > 0 || targetTop == 0) {
-                state.autoScrollModId = currentModId;
+                AUTO_SCROLL_MOD_ID = currentModId;
             }
         }
 
@@ -753,6 +772,95 @@ public final class ConfigScreenManager {
         for (ButtonBase nav : state.navButtons) {
             nav.setPosition(-1000, -1000);
         }
+    }
+
+    /**
+     * 跨模组跳转前的通用预处理：部分模组（如 MiniHUD）把当前页签存在静态枚举字段
+     * 里，并在 {@code initGui()} 开头据此决定是否重定向到子界面（形状页）。
+     * 若静态值停留在子界面，新界面一打开就被再次重定向回去，表现就是“回到该模组
+     * 永远停在形状页”，极端情况下还会因连续重定向而出现空白界面。
+     *
+     * <p>这里按通用约定处理：查找目标界面类（含父类）上名为 {@code tab} 的静态枚举
+     * 字段，用目标模组记住的页签序号预置它。找不到字段的模组不受影响。</p>
+     */
+    private static void prepareTargetGui(GuiBase target, int requestedTab) {
+        String modId = getModId(target);
+
+        if (modId == null) {
+            return;
+        }
+
+        // 模组行本身不带页签序号（传 -1），取该模组上次记住的页签；
+        // tab 行传入的就是真实序号。
+        Integer remembered = LAST_TAB.get(modId);
+        int index = requestedTab >= 0 ? requestedTab
+                : (remembered != null ? remembered : 0);
+
+        try {
+            java.lang.reflect.Field tabField = findTabField(target.getClass());
+
+            if (tabField == null) {
+                return;
+            }
+
+            Object[] constants = tabField.getType().getEnumConstants();
+
+            if (constants == null || index >= constants.length) {
+                return;
+            }
+
+            tabField.setAccessible(true);
+            tabField.set(null, constants[index]);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 定位“当前页签”所在的静态枚举字段。不同 masa 系模组存储位置不同：
+     * MiniHUD 存在 GuiConfigs.tab，Litematica 存在 DataManager.configGuiTab。
+     * 用两条通用规则避免硬编码具体模组：先找目标类（含父类）上名字含 "tab"
+     * 的静态枚举字段；找不到再找同包 data.DataManager（或包根 DataManager）
+     * 上的同类字段。
+     */
+    private static java.lang.reflect.Field findTabField(Class<?> guiClass) {
+        for (Class<?> c = guiClass; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (isTabEnumField(field)) {
+                    return field;
+                }
+            }
+        }
+
+        String pkg = guiClass.getPackageName();
+        int dot = pkg.lastIndexOf('.');
+
+        if (dot <= 0) {
+            return null;
+        }
+
+        String parent = pkg.substring(0, dot);
+        ClassLoader loader = guiClass.getClassLoader();
+
+        for (String candidate : new String[] { parent + ".data.DataManager", parent + ".DataManager" }) {
+            try {
+                Class<?> dm = Class.forName(candidate, false, loader);
+
+                for (java.lang.reflect.Field field : dm.getDeclaredFields()) {
+                    if (isTabEnumField(field)) {
+                        return field;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean isTabEnumField(java.lang.reflect.Field field) {
+        return java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                && field.getType().isEnum()
+                && field.getName().toLowerCase().contains("tab");
     }
 
     /** Handles clicks on the custom tree without ButtonGeneric list churn. */
@@ -813,7 +921,13 @@ public final class ConfigScreenManager {
                     }
 
                     Screen afterClick = GuiUtils.getCurrentScreen();
-                    if (screen instanceof GuiConfigsBase && afterClick != screen && !(afterClick instanceof GuiConfigsBase)) {
+                    // 跳到本模组的子界面（如 MiniHUD 形状页、Litematica 渲染层页）属于正常的
+                    // tab 切换，应保留目标 tab 高亮；只有跳到别的模组 / 界面关闭才算“切换未生效”。
+                    boolean sameModSubScreen = afterClick instanceof GuiBase guiAfter
+                            && getModId(guiAfter).equals(currentModId);
+
+                    if (screen instanceof GuiConfigsBase && afterClick != screen
+                            && !(afterClick instanceof GuiConfigsBase) && !sameModSubScreen) {
                         state.selectedTabIndex = previousTab;
                         LAST_TAB.put(currentModId, previousTab);
                     } else {
@@ -828,6 +942,10 @@ public final class ConfigScreenManager {
 
                         if (target != null) {
                             SUPPRESS_AUTO_SCROLL_MOD = row.modId();
+                            // 跨模组跳转前先记下目标 tab，供重定向后的子界面（如形状列表页）
+                            // 从 LAST_TAB 恢复侧栏高亮；否则会沿用上一次所在的旧 tab。
+                            LAST_TAB.put(row.modId(), row.tabIndex());
+                            prepareTargetGui(target, row.tabIndex());
                             PENDING_TAB.put(target, row.tabIndex());
                             GuiBase.openGui(target);
                         }
@@ -851,6 +969,7 @@ public final class ConfigScreenManager {
 
                     if (target != null) {
                         SUPPRESS_AUTO_SCROLL_MOD = row.modId();
+                        prepareTargetGui(target, -1);
                         GuiBase.openGui(target);
                     }
                 }
@@ -1094,6 +1213,11 @@ public final class ConfigScreenManager {
         return screen.getClass().getName().equals("fi.dy.masa.minihud.gui.GuiShapeManager");
     }
 
+    /** 形状编辑器页面（由形状列表点“配置”进入），与形状列表页是不同的界面类。 */
+    public static boolean isMiniHudShapeEditor(GuiBase screen) {
+        return screen.getClass().getName().equals("fi.dy.masa.minihud.gui.GuiShapeEditor");
+    }
+
     private static void ensureRenderLayerLayout(GuiBase screen) {
         if (isMiniHudShapeManager(screen)) {
             GuiBaseAccessor shellAccess = (GuiBaseAccessor) screen;
@@ -1143,8 +1267,17 @@ public final class ConfigScreenManager {
             }
         }
 
+        // 形状编辑器（GuiShapeEditor）没有原生 tab 按钮，navButtons 为空会令
+        // hasSidebar=false、左侧导航栏消失。为这类“无 tab 但属于已知模组”的子页面
+        // 强制保留侧栏（侧栏里的 tab 行改用缓存的标签，只作导航/高亮用）。
+        int tabCount = state.navButtons.size();
+
+        if (tabCount == 0 && isMiniHudShapeEditor(screen)) {
+            tabCount = 1;
+        }
+
         ConfigLayout layout = ConfigLayout.compute(screen.getScreenWidth(), screen.getScreenHeight(),
-                state.navButtons.size());
+                tabCount);
         state.layout = layout;
 
         List<String> tabLabels = new ArrayList<>();
@@ -1190,7 +1323,11 @@ public final class ConfigScreenManager {
         if (!TAB_RESTORED.contains(screen)) {
             String rememberedModId = getModId(screen);
             Integer rememberedTab = LAST_TAB.get(rememberedModId);
-            if (rememberedTab != null && rememberedTab >= 0 && rememberedTab < state.navButtons.size()) {
+
+            // 有原生 tab 按钮的页面按范围校验；无 tab 按钮的子页面（形状编辑器）
+            // 直接用记忆值，让侧栏高亮停留在正确的 tab。
+            if (rememberedTab != null && rememberedTab >= 0 &&
+                    (state.navButtons.isEmpty() || rememberedTab < state.navButtons.size())) {
                 state.selectedTabIndex = rememberedTab;
                 TAB_RESTORED.add(screen);
             }
@@ -1480,10 +1617,22 @@ public final class ConfigScreenManager {
         state.ready = true;
     }
 
+    /** 底部锚定控件（相对屏幕高度定位）不参与顶部基准的位移。 */
+    private static boolean isBottomAnchored(int originY, GuiBase screen) {
+        return screen.getScreenHeight() - originY <= BOTTOM_ANCHOR_MARGIN;
+    }
+
     private static void positionStandaloneControls(GuiBase screen, ConfigScreenState state) {
         ConfigLayout layout = state.layout;
         int deltaX = layout.listX - RENDER_LAYER_CONTROLS_X;
         int deltaY = layout.listY - RENDER_LAYER_CONTROLS_Y;
+
+        // 形状编辑器的原生控件从 y≈20 开始（显示名称输入框就在 y=32），
+        // 而渲染层页面从 y≈60 开始。若沿用渲染层的 60 基准，顶部控件会被
+        // 向上推到顶栏，与自绘的模组切换框/搜索框重叠。这里为形状编辑器
+        // 单独计算内容区基准，把顶部控件放进工作区。
+        boolean shapeEditor = isMiniHudShapeEditor(screen);
+        int shapeTopDeltaY = layout.listY + 4 - SHAPE_EDITOR_TOP_Y;
 
         if (deltaX == 0 && deltaY == 0) {
             return;
@@ -1498,13 +1647,28 @@ public final class ConfigScreenManager {
 
             int[] origin = STANDALONE_CONTROL_ORIGINS.computeIfAbsent(button,
                     b -> new int[] { ((ButtonBase) b).getX(), ((ButtonBase) b).getY() });
-            button.setPosition(origin[0] + deltaX, origin[1] + deltaY);
+            int dy = shapeEditor && !isBottomAnchored(origin[1], screen) ? shapeTopDeltaY : deltaY;
+
+            // 形状编辑器底部锚定的按钮（渲染中心/透视渲染等）原生就是相对屏幕右边缘
+            // 定位，不应套用内容区的 deltaX 右移（会被推出内容区/屏幕）。改为保持相对
+            // 内容区右边缘（比屏幕右边缘靠左 margin）的原始偏移。
+            if (shapeEditor && isBottomAnchored(origin[1], screen)) {
+                button.setPosition(origin[0] - layout.margin, origin[1] + dy);
+            } else {
+                button.setPosition(origin[0] + deltaX, origin[1] + dy);
+            }
         }
 
         for (WidgetBase widget : access.malilibui$getWidgets()) {
             int[] origin = STANDALONE_CONTROL_ORIGINS.computeIfAbsent(widget,
                     w -> new int[] { ((WidgetBase) w).getX(), ((WidgetBase) w).getY() });
-            widget.setPosition(origin[0] + deltaX, origin[1] + deltaY);
+            int dy = shapeEditor && !isBottomAnchored(origin[1], screen) ? shapeTopDeltaY : deltaY;
+
+            if (shapeEditor && isBottomAnchored(origin[1], screen)) {
+                widget.setPosition(origin[0] - layout.margin, origin[1] + dy);
+            } else {
+                widget.setPosition(origin[0] + deltaX, origin[1] + dy);
+            }
         }
 
         for (TextFieldWrapper<? extends GuiTextFieldGeneric> wrapper : access.malilibui$getTextFields()) {
@@ -1517,12 +1681,17 @@ public final class ConfigScreenManager {
             int[] origin = STANDALONE_FIELD_ORIGINS.computeIfAbsent(field,
                     f -> new int[] { f.getX(), f.getY() });
             int nx = origin[0] + deltaX;
-            int ny = origin[1] + deltaY;
+            int ny = origin[1] + (shapeEditor && !isBottomAnchored(origin[1], screen)
+                    ? shapeTopDeltaY : deltaY);
 
-            // 每帧对齐到同排 +/- 按钮的当前坐标，交给原生点击后自行维护。
+            // 每帧对齐到“同一行”的 +/- 按钮当前坐标，交给原生点击后自行维护。
+            // 必须同时限制按钮的 Y 与字段的 Y 接近：形状编辑器的 X/Y/Z 坐标框、
+            // 渲染层的最高层/最低层输入框，x 坐标和宽度完全相同，只按 x 匹配会把
+            // 多行输入框全部对齐到第一行的按钮，导致数字框挤成一团。
             for (ButtonBase adjustButton : access.malilibui$getButtons()) {
                 if (state.navButtons.contains(adjustButton)
-                        || Math.abs(adjustButton.getX() - (nx + field.getWidth() + 3)) > 6) {
+                        || Math.abs(adjustButton.getX() - (nx + field.getWidth() + 3)) > 6
+                        || Math.abs(adjustButton.getY() - ny) > 12) {
                     continue;
                 }
 

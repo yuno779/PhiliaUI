@@ -16,6 +16,8 @@ public abstract class MinecraftMixin {
     private void malilibui$afterSetScreen(Screen screen, CallbackInfo ci) {
         if (screen instanceof fi.dy.masa.malilib.gui.GuiBase gui) {
             ConfigScreenManager.ensureLayout(gui);
+        } else if (screen == null) {
+            ConfigScreenManager.onScreenClosed();
         }
     }
 
