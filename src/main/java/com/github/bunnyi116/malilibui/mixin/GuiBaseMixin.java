@@ -133,6 +133,10 @@ public abstract class GuiBaseMixin {
     @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true)
     private void malilibui$searchChar(net.minecraft.client.input.CharacterEvent input,
                                       org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        // 快捷键监听中：字符也应交给 MaLiLib 的按钮处理，不能被搜索框吃掉。
+        if (ConfigScreenManager.isKeybindListening((GuiBase) (Object) this)) {
+            return;
+        }
         if (ConfigScreenManager.onSearchChar((GuiBase) (Object) this, input.codepoint())) {
             cir.setReturnValue(true);
         }
@@ -141,6 +145,11 @@ public abstract class GuiBaseMixin {
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void malilibui$searchKey(net.minecraft.client.input.KeyEvent input,
                                      org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        // 快捷键监听中（设置了某个热键按钮、等待按键）：ESC 必须交给 MaLiLib
+        // 的 ConfigButtonKeybind.onKeyPressed 清空按键，这里不能消费或直接关界面。
+        if (ConfigScreenManager.isKeybindListening((GuiBase) (Object) this)) {
+            return;
+        }
         if (ConfigScreenManager.onSearchKey((GuiBase) (Object) this, input.key())) {
             cir.setReturnValue(true);
         }

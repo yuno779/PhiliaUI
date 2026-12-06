@@ -1931,6 +1931,25 @@ public final class ConfigScreenManager {
         return true;
     }
 
+    /**
+     * MaLiLib 在“设置快捷键”状态下会把按键交给 ConfigButtonKeybind.onKeyPressed，
+     * 其中 ESC 表示清空该快捷键并退出监听。顶层 keyPressed 注入必须先放行，
+     * 否则 ESC 会被当成“关闭界面”消费，导致无法用 ESC 取消快捷键。
+     * 字段名在 MaLiLib 0.27~0.30 中一致；用反射避免 mixin accessor 的跨版本引用问题。
+     */
+    public static boolean isKeybindListening(GuiBase screen) {
+        if (!(screen instanceof GuiConfigsBase)) {
+            return false;
+        }
+        try {
+            java.lang.reflect.Field field = GuiConfigsBase.class.getDeclaredField("activeKeybindButton");
+            field.setAccessible(true);
+            return field.get(screen) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static boolean onSearchKey(GuiBase screen, int keyCode) {
         ConfigScreenState state = STATES.get(screen);
 
