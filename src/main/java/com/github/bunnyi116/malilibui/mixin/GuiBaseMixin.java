@@ -11,10 +11,7 @@ import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.widgets.WidgetDropDownList;
 import fi.dy.masa.malilib.gui.widgets.WidgetBase;
 import fi.dy.masa.malilib.render.GuiContext;
-import fi.dy.masa.malilib.util.data.ModInfo;
 import com.github.bunnyi116.malilibui.gui.ConfigScreenManager;
-import com.github.bunnyi116.malilibui.mixin.accessor.GuiConfigsBaseAccessor;
-import com.github.bunnyi116.malilibui.mixin.accessor.WidgetDropDownListAccessor;
 
 /**
  * 重制的入口：挂钩 malilib 的 {@link GuiBase}，
@@ -40,6 +37,30 @@ public abstract class GuiBaseMixin {
      * <p>展开态的面板由 {@link #malilibui$afterDrawHoveredWidget} 里单独重绘的
      * switcher 和 DropdownRenderer 负责，因此跳过不会丢失展开列表。</p>
      */
+//#if MC>=260400
+//$$    @Redirect(method = "drawHoveredWidget",
+//$$            at = @At(value = "INVOKE",
+//$$                    target = "Lfi/dy/masa/malilib/gui/widgets/WidgetBase;postRenderHovered(Lfi/dy/masa/malilib/render/GuiContext;Z)V"))
+//$$    private void malilibui$skipDropdownHoverRender(WidgetBase widget, GuiContext ctx, boolean selected) {
+//$$        if (widget instanceof WidgetDropDownList<?> dropdown
+//$$                && ConfigScreenManager.shouldStyleDropdown(dropdown)) {
+//$$            return;
+//$$        }
+//$$        widget.postRenderHovered(ctx, selected);
+//$$    }
+//$$
+//$$    @Inject(method = "drawHoveredWidget", at = @At("TAIL"))
+//$$    private void malilibui$afterDrawHoveredWidget(GuiContext ctx, CallbackInfo ci) {
+//$$        GuiBase screen = (GuiBase) (Object) this;
+//$$
+//$$        if (!ConfigScreenManager.hasLayout(screen)) {
+//$$            return;
+//$$        }
+//$$
+//$$        // MaLiLib 0.31.0 起鼠标坐标从 GuiContext 获取。
+//$$        ConfigScreenManager.drawModSwitcherMenu(ctx, screen, ctx.mouseX(), ctx.mouseY());
+//$$    }
+//#else
     @Redirect(method = "drawHoveredWidget",
             at = @At(value = "INVOKE",
                     target = "Lfi/dy/masa/malilib/gui/widgets/WidgetBase;postRenderHovered(Lfi/dy/masa/malilib/render/GuiContext;IIZ)V"))
@@ -56,23 +77,15 @@ public abstract class GuiBaseMixin {
     private void malilibui$afterDrawHoveredWidget(GuiContext ctx, int mouseX, int mouseY, CallbackInfo ci) {
         GuiBase screen = (GuiBase) (Object) this;
 
-        if (!(screen instanceof GuiConfigsBase configs)
-                || (!ConfigScreenManager.hasLayout(screen)
-                    && !ConfigScreenManager.isUnstyledPrinterScreen(screen))) {
+        if (!ConfigScreenManager.hasLayout(screen)) {
             return;
         }
 
-        // 模组切换下拉框是普通 widget，会先于选项列表绘制；
-        // 展开时其下拉面板会被列表再次覆盖。因此在内容之后重新绘制一次，
-        // 使其始终浮在内容之上。
-        WidgetDropDownList<ModInfo> switcher = ((GuiConfigsBaseAccessor) configs).malilibui$getModSwitchWidget();
-
-        if (switcher != null && ((WidgetDropDownListAccessor) switcher).malilibui$isOpen()) {
-            switcher.postRenderHovered(ctx, mouseX, mouseY, false);
-        }
-        // 之前这里还会给 switcher 叠一层白色描边，那是早期未主题化时的高亮，
-        // 现在下拉框已有自己的主题渲染与展开面板，这层白边必须去掉。
+        // Philia UI 自绘切换菜单在所有控件之后绘制，收起态按钮与展开态列表
+        // 都浮在工作区内容之上，不会被选项列表覆盖。
+        ConfigScreenManager.drawModSwitcherMenu(ctx, screen, mouseX, mouseY);
     }
+//#endif
 
     @Inject(method = "mouseDragged", at = @At("HEAD"), cancellable = true)
     private void malilibui$mouseDragged(net.minecraft.client.input.MouseButtonEvent click, double dragX, double dragY,
@@ -91,8 +104,8 @@ public abstract class GuiBaseMixin {
             return;
         }
 
-        // 右上角模组切换器最高优先级，不能被搜索框抢走点击。
-        if (ConfigScreenManager.onSwitcherClick((GuiBase) (Object) this, click, doubleClick)) {
+        // Philia UI 自绘切换菜单最高优先级：展开时独占点击，杜绝穿透到工作区。
+        if (ConfigScreenManager.onModSwitcherClick((GuiBase) (Object) this, click, doubleClick)) {
             cir.setReturnValue(true);
             return;
         }
@@ -117,10 +130,23 @@ public abstract class GuiBaseMixin {
         }
     }
 
+    /**
+     * MaLiLib 在释放阶段才把点击真正分发给配置项（见 GuiBase.onMouseReleased）。
+     * 若菜单消费了本次按下，其对应的释放也必须吞掉，否则松手时仍会穿透到
+     * 工作区、误选 / 误改配置项。
+     */
+    @Inject(method = "onMouseReleased", at = @At("HEAD"), cancellable = true)
+    private void malilibui$onMouseReleased(net.minecraft.client.input.MouseButtonEvent click,
+                                           org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (ConfigScreenManager.onModSwitcherReleased((GuiBase) (Object) this)) {
+            cir.setReturnValue(true);
+        }
+    }
+
     @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true)
     private void malilibui$mouseScrolled(double mouseX, double mouseY, double horizontal,
                                          double vertical, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
-        if (ConfigScreenManager.onSwitcherScroll((GuiBase) (Object) this, mouseX, mouseY, horizontal, vertical)) {
+        if (ConfigScreenManager.onModSwitcherScroll((GuiBase) (Object) this, mouseX, mouseY, horizontal, vertical)) {
             cir.setReturnValue(true);
             return;
         }
@@ -155,6 +181,41 @@ public abstract class GuiBaseMixin {
         }
     }
 
+//#if MC>=260400
+//$$    @Inject(method = "drawScreenBackground", at = @At("HEAD"), cancellable = true)
+//$$    private void malilibui$drawScreenBackground(GuiContext ctx, CallbackInfo ci) {
+//$$        GuiBase screen = (GuiBase) (Object) this;
+//$$        ConfigScreenManager.ensureLayout(screen);
+//$$
+//$$        if (ConfigScreenManager.hasLayout(screen)) {
+//$$            ConfigScreenManager.drawBackground(screen, ctx, ctx.mouseX(), ctx.mouseY());
+//$$            ci.cancel();
+//$$        }
+//$$    }
+//$$
+//$$    @Inject(method = "drawTitle", at = @At("HEAD"), cancellable = true)
+//$$    private void malilibui$drawTitle(GuiContext ctx, CallbackInfo ci) {
+//$$        if (ConfigScreenManager.hasLayout((GuiBase) (Object) this)) {
+//$$            ci.cancel();
+//$$        }
+//$$    }
+//$$
+//$$    @Redirect(method = "drawButtons",
+//$$            at = @At(value = "INVOKE",
+//$$                    target = "Lfi/dy/masa/malilib/gui/widgets/WidgetBase;" +
+//$$                            "render(Lfi/dy/masa/malilib/render/GuiContext;Z)V"))
+//$$    private void malilibui$renderButton(WidgetBase button, GuiContext ctx, boolean selected) {
+//$$        GuiBase screen = (GuiBase) (Object) this;
+//$$
+//$$        if (button instanceof ButtonBase buttonBase
+//$$                && ConfigScreenManager.isNavButton(screen, buttonBase)
+//$$                && ConfigScreenManager.drawNavButton(screen, buttonBase, ctx, ctx.mouseX(), ctx.mouseY())) {
+//$$            return;
+//$$        }
+//$$
+//$$        button.render(ctx, selected);
+//$$    }
+//#else
     @Inject(method = "drawScreenBackground", at = @At("HEAD"), cancellable = true)
     private void malilibui$drawScreenBackground(GuiContext ctx, int mouseX, int mouseY, CallbackInfo ci) {
         GuiBase screen = (GuiBase) (Object) this;
@@ -187,4 +248,5 @@ public abstract class GuiBaseMixin {
 
         button.render(ctx, mouseX, mouseY, selected);
     }
+//#endif
 }

@@ -16,7 +16,12 @@ import fi.dy.masa.malilib.render.RenderUtils;
 import fi.dy.masa.malilib.util.FileUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+//#if MC>=260400
+//$$import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+//$$import net.minecraft.client.renderer.texture.TextureResources;
+//#else
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 import net.minecraft.resources.Identifier;
 
 /**
@@ -124,9 +129,17 @@ public final class BadgeRenderer {
                 height = source.getHeight();
             }
 
+//#if MC>=260400
+//$$            // MaLiLib/MC 26.4 起 DynamicTexture 被新的 Provider 体系取代：
+//$$            // 先从 NativeImage 生成 TextureResources，再包装成 ExternalTextureProvider 注册。
+//$$            TextureResources resources = TextureResources.from2dImage(id::toString, target);
+//$$            Minecraft.getInstance().getTextureManager().registerProvider(
+//$$                    id, new ExternalTextureProvider(resources));
+//#else
             DynamicTexture texture = new DynamicTexture(id::toString, target);
             Minecraft.getInstance().getTextureManager().register(id, texture);
             texture.upload();
+//#endif
 
             IconTexture created = new IconTexture(id, modified, width, height);
             ICONS.put(key, created);

@@ -84,7 +84,13 @@ public final class DropdownRenderer {
 
         int contentHeight = Math.max(1, listHeight - 2);
         int totalHeight = Math.max(contentHeight, filterH + entries.size() * rowHeight);
+//#if MC>=260400
+//$$        // MaLiLib 0.31.0 的 GuiScrollBar.render 移除了 mouseX/mouseY/z 三个参数。
+//$$        bar.render(ctx, x + width - barWidth - 1, listY + 1,
+//$$                barWidth, contentHeight, totalHeight);
+//#else
         bar.render(ctx, mouseX, mouseY, 0.0F,
                 x + width - barWidth - 1, listY + 1, barWidth, contentHeight, totalHeight);
+//#endif
     }
 }

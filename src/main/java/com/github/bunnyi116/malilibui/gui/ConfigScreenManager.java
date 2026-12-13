@@ -92,6 +92,13 @@ public final class ConfigScreenManager {
     private static final int TOP_BAR_GAP = 6;
     private static final int CLOSE_BUTTON_SIZE = 18;
 
+    /** Philia UI 自绘模组切换菜单：完全脱离原生 switcher 与 MasaGadget 快速切换框。 */
+    private static final int MOD_SWITCHER_W = 150;
+    private static final int MOD_SWITCHER_H = 18;
+    private static final int MOD_SWITCHER_ROW_H = 18;
+    private static final int MOD_SWITCHER_MAX_VISIBLE = 12;
+    private static final int MOD_SWITCHER_SCROLLBAR_W = 8;
+
     /**
      * 渲染层控件在原版界面中的初始位置。
      */
@@ -589,22 +596,10 @@ public final class ConfigScreenManager {
         ConfigLayout layout = state.layout;
         int x = layout.sidebarX + layout.sidebarW + 17;
         int y = layout.panelY + 4;
-        WidgetDropDownList<ModInfo> switcher = null;
-        WidgetDropDownList<?> masaSwitcher = null;
-        if (screen instanceof GuiConfigsBase configs) {
-            switcher = ((GuiConfigsBaseAccessor) configs).malilibui$getModSwitchWidget();
-            masaSwitcher = getMasaGadgetSwitcher(configs);
-        }
 
-        // 顶栏从右到左：叉号 -> 原生模组切换框 -> MasaGadget 切换框 -> 搜索框。
-        // 按各控件宽度直接推算搜索框右边界，不依赖 setPosition 结果，避免调用顺序抖动。
-        int right = layout.contentX + layout.contentW - CLOSE_BUTTON_SIZE - TOP_BAR_GAP;
-        if (switcher != null) {
-            right -= Math.max(80, switcher.getWidth()) + TOP_BAR_GAP;
-        }
-        if (masaSwitcher != null) {
-            right -= Math.max(80, masaSwitcher.getWidth()) + TOP_BAR_GAP;
-        }
+        // 顶栏从右到左：叉号 -> Philia UI 自绘切换菜单 -> 搜索框。
+        // 原生 switcher 与 MasaGadget 快速切换框已被屏蔽，不再占用顶栏空间。
+        int right = modSwitcherBounds(state)[0] - TOP_BAR_GAP;
         int w = Math.max(80, right - x);
 
         if (state.searchField == null) {
@@ -1072,10 +1067,11 @@ public final class ConfigScreenManager {
             return;
         }
 
-        int right = switcher != null ? switcher.getX() + switcher.getWidth()
-                : layout.contentX + layout.contentW - 8;
-        int y = switcher != null ? switcher.getY()
-                : layout.contentY + (layout.headerH - 18) / 2;
+        // 原生 switcher 已被屏蔽并移到屏幕外，改用自绘切换菜单左边界作为其它
+        // 下拉框（各 mod 的字母顺序筛选等）的排布基准，保持它们仍在顶栏正常位置。
+        int[] switchBounds = modSwitcherBounds(state);
+        int right = switchBounds[0] - TOP_BAR_GAP;
+        int y = switchBounds[1];
 
         // MagicLib/MasaGadget 的排序、筛选下拉框（如“最近使用”“字母顺序”）
         // 排在内容区顶部那一行、彼此相邻，不再堆在顶栏模组切换器旁边。
@@ -1298,6 +1294,21 @@ public final class ConfigScreenManager {
             ButtonBase button = state.navButtons.get(i);
             if (TAB_WRAPPED.put(button, Boolean.TRUE) == null) {
                 IButtonActionListener original = ((ButtonBaseAccessor) button).malilibui$getActionListener();
+//#if MC>=260400
+//$$                // MaLiLib 0.31.0 的 IButtonActionListener 继承 IButtonActionHandler，
+//$$                // handleAction 需返回 boolean（是否消费事件）。
+//$$                button.setActionListener((clicked, mouseButton) -> {
+//$$                    String modId = ACTIVE_MOD_ID != null ? ACTIVE_MOD_ID : getModId(screen);
+//$$                    LAST_TAB.put(modId, tabIndex);
+//$$                    if (ACTIVE_CONFIG_SCREEN != null) {
+//$$                        stateFor(ACTIVE_CONFIG_SCREEN).selectedTabIndex = tabIndex;
+//$$                    }
+//$$                    if (original != null) {
+//$$                        original.actionPerformedWithButton(clicked, mouseButton);
+//$$                    }
+//$$                    return true;
+//$$                });
+//#else
                 button.setActionListener((clicked, mouseButton) -> {
                     String modId = ACTIVE_MOD_ID != null ? ACTIVE_MOD_ID : getModId(screen);
                     LAST_TAB.put(modId, tabIndex);
@@ -1308,6 +1319,7 @@ public final class ConfigScreenManager {
                         original.actionPerformedWithButton(clicked, mouseButton);
                     }
                 });
+//#endif
             }
             int x = layout.navX;
             int y = layout.navItemY(i);
@@ -1356,40 +1368,24 @@ public final class ConfigScreenManager {
         }
     }
 
+    /**
+     * 屏蔽 MaLiLib 原生 switcher 与 MasaGadget 快速切换框。
+     *
+     * <p>Philia UI 接管后改用自绘模组切换菜单，因此这两个原生控件一律移位到屏幕外，
+     * 既不绘制也不响应点击。移位（而非删除实例）可避免破坏 MaLiLib/MasaGadget
+     * 自身的初始化与事件注册逻辑，是一种对第三方模组无侵入的隔离方式。</p>
+     */
     private static void ensureModSwitcher(GuiConfigsBase configs, ConfigScreenState state) {
         WidgetDropDownList<ModInfo> switcher = ((GuiConfigsBaseAccessor) configs).malilibui$getModSwitchWidget();
 
-        if (switcher == null) {
-            return;
+        if (switcher != null && switcher.getX() != -1000) {
+            switcher.setPosition(-1000, -1000);
         }
 
-        ConfigLayout layout = state.layout;
-        int y = layout.panelY + 4;
-        int closeX = layout.contentX + layout.contentW - CLOSE_BUTTON_SIZE;
-
-        // 顶栏从右到左：叉号 -> 原生模组切换框 -> MasaGadget 切换框 -> 搜索框。
-        // MasaGadget 的 fasSwitch 框与原生切换框功能一致，一并归位到顶栏同一行。
         WidgetDropDownList<?> masaSwitcher = getMasaGadgetSwitcher(configs);
-        int cursor = closeX - TOP_BAR_GAP;
 
-        int switchW = switcher.getWidth() > 0 ? switcher.getWidth() : 130;
-        cursor -= switchW;
-        int switchX = Math.max(layout.contentX + 8, cursor);
-        if (switcher.getX() != switchX || switcher.getY() != y) {
-            switcher.setPosition(switchX, y);
-        }
-        cursor -= TOP_BAR_GAP;
-
-        if (masaSwitcher != null) {
-            int masaW = masaSwitcher.getWidth() > 0 ? masaSwitcher.getWidth() : 100;
-            cursor -= masaW;
-            int masaX = Math.max(layout.contentX + 8, cursor);
-            if (masaSwitcher.getHeight() != 18) {
-                masaSwitcher.setHeight(18);
-            }
-            if (masaSwitcher.getX() != masaX || masaSwitcher.getY() != y) {
-                masaSwitcher.setPosition(masaX, y);
-            }
+        if (masaSwitcher != null && masaSwitcher.getX() != -1000) {
+            masaSwitcher.setPosition(-1000, -1000);
         }
     }
 
@@ -1883,6 +1879,247 @@ public final class ConfigScreenManager {
         }
 
         switcher.onMouseScrolledImpl(mouseX, mouseY, horizontal, vertical);
+        return true;
+    }
+
+    /* ------------------------------------------------------------------ *
+     *  Philia UI 自绘模组切换菜单
+     *  完全独立于 MaLiLib 原生 switcher 与 MasaGadget 快速切换框：数据取自
+     *  ModTree（覆盖全部 masa 系模组），点击 / 滚动 / 绘制全部自主处理，
+     *  展开时独占点击，杜绝穿透到工作区误选配置项。
+     * ------------------------------------------------------------------ */
+
+    /** 自绘切换菜单按钮矩形：{x, y, w, h}，与关闭按钮同处顶栏、紧邻其左侧。 */
+    private static int[] modSwitcherBounds(ConfigScreenState state) {
+        ConfigLayout layout = state.layout;
+        int closeX = layout.contentX + layout.contentW - CLOSE_BUTTON_SIZE;
+        int x = closeX - TOP_BAR_GAP - MOD_SWITCHER_W;
+        int y = layout.panelY + 4;
+        return new int[] { x, y, MOD_SWITCHER_W, MOD_SWITCHER_H };
+    }
+
+    /**
+     * 展开列表矩形：{x, y, w, h}。与触发按钮完全等宽、左右边缘对齐，
+     * 避免出现「弹出的框比按钮宽」的违和感（与 MasaGadget 主题化下拉一致）。
+     */
+    private static int[] modSwitcherListBounds(ConfigScreenState state, int entryCount) {
+        int[] b = modSwitcherBounds(state);
+        int listX = b[0];
+        int listW = b[2];
+        int visible = Math.min(MOD_SWITCHER_MAX_VISIBLE, Math.max(1, entryCount));
+        int listH = visible * MOD_SWITCHER_ROW_H + 2;
+        return new int[] { listX, b[1] + b[3], listW, listH };
+    }
+
+    /** 当前模组在切换菜单里显示的正式名称（优先用注册表 modName，兜底按 id 美化）。 */
+    private static String currentModDisplayName(GuiBase screen) {
+        String modId = getModId(screen);
+
+        for (ModTree.ModEntry entry : ModTree.snapshot()) {
+            if (entry.info().modId().equals(modId)) {
+                return entry.info().modName();
+            }
+        }
+
+        return prettyModName(modId);
+    }
+
+    /**
+     * 绘制自绘切换菜单：收起态为顶栏按钮，展开态为浮在内容之上的模组列表。
+     * 由 {@code GuiBaseMixin.afterDrawHoveredWidget} 在所有控件之后调用，
+     * 保证展开列表始终盖在工作区内容之上。
+     */
+    public static void drawModSwitcherMenu(GuiContext ctx, GuiBase screen, int mouseX, int mouseY) {
+        ConfigScreenState state = STATES.get(screen);
+
+        if (state == null || !state.ready || state.layout == null) {
+            return;
+        }
+
+        int[] b = modSwitcherBounds(state);
+        boolean btnHover = mouseX >= b[0] && mouseX <= b[0] + b[2]
+                && mouseY >= b[1] && mouseY <= b[1] + b[3];
+        String current = currentModDisplayName(screen);
+
+        UiTheme.drawDropdownField(ctx, b[0], b[1], b[2], b[3], btnHover || state.modSwitcherOpen);
+        UiTheme.text(ctx, UiTheme.trim(ctx.fontRenderer(), current, b[2] - 22),
+                b[0] + 4, b[1] + 4, UiTheme.NAV_TEXT_ACTIVE, false);
+        UiTheme.drawCenteredGlyph(ctx, state.modSwitcherOpen ? "▲" : "▼",
+                b[0] + b[2] - 18, b[1], 14, b[3], UiTheme.ACCENT_PINK, false);
+
+        if (!state.modSwitcherOpen) {
+            return;
+        }
+
+        List<ModTree.ModEntry> entries = ModTree.snapshot();
+        int[] lb = modSwitcherListBounds(state, entries.size());
+        int maxScroll = Math.max(0, entries.size() - MOD_SWITCHER_MAX_VISIBLE);
+        state.modSwitcherScroll = Math.max(0, Math.min(maxScroll, state.modSwitcherScroll));
+
+        // 与 DropdownRenderer（MasaGadget 主题化下拉）完全一致：半透明黑底 +
+        // 深色主题边框，不再使用刺眼的半透明白色描边。
+        UiTheme.fill(ctx, lb[0], lb[1], lb[2], lb[3], 0xCC000000);
+        UiTheme.outline(ctx, lb[0], lb[1], lb[2], lb[3], UiTheme.FIELD_BORDER);
+
+        int start = state.modSwitcherScroll;
+        int end = Math.min(start + MOD_SWITCHER_MAX_VISIBLE, entries.size());
+        int barW = maxScroll > 0 ? MOD_SWITCHER_SCROLLBAR_W : 0;
+        String currentId = getModId(screen);
+
+        for (int i = start; i < end; ++i) {
+            int rowY = lb[1] + 1 + (i - start) * MOD_SWITCHER_ROW_H;
+            boolean rowHover = mouseX >= lb[0] && mouseX < lb[0] + lb[2] - barW
+                    && mouseY >= rowY && mouseY < rowY + MOD_SWITCHER_ROW_H;
+            ModTree.ModEntry entry = entries.get(i);
+            boolean selected = entry.info().modId().equals(currentId);
+            int bg = (i & 1) == 0 ? 0x18000000 : 0x24000000;
+
+            if (selected) {
+                bg = 0x22F2A7D8;
+            }
+            if (rowHover) {
+                bg = 0x44F2A7D8;
+            }
+
+            UiTheme.fill(ctx, lb[0], rowY, lb[2] - barW, MOD_SWITCHER_ROW_H, bg);
+            UiTheme.text(ctx, UiTheme.trim(ctx.fontRenderer(), entry.info().modName(), lb[2] - barW - 10),
+                    lb[0] + 4, rowY + 4,
+                    (rowHover || selected) ? UiTheme.ACCENT_PINK : UiTheme.NAV_TEXT, false);
+        }
+
+        if (barW > 0) {
+            int trackX = lb[0] + lb[2] - barW;
+            UiTheme.fill(ctx, trackX, lb[1] + 1, barW, lb[3] - 2, 0x33000000);
+            int thumbH = Math.max(20, (lb[3] - 2) * MOD_SWITCHER_MAX_VISIBLE / Math.max(1, entries.size()));
+            int maxThumbY = Math.max(0, lb[3] - 2 - thumbH);
+            int thumbY = lb[1] + 1 + maxThumbY * start / maxScroll;
+            UiTheme.fill(ctx, trackX + 1, thumbY, barW - 2, thumbH, UiTheme.SCROLL_THUMB);
+        }
+    }
+
+    /**
+     * 自绘切换菜单的点击处理，拥有最高优先级。
+     * 展开状态下无论点在按钮、列表还是列表外，一律消费事件：
+     * 点列表项切换模组，点其它位置关闭菜单——绝不穿透到工作区误选配置项。
+     */
+    public static boolean onModSwitcherClick(GuiBase screen, MouseButtonEvent click, boolean doubleClick) {
+        if (!hasLayout(screen)) {
+            // 未接管的界面（如 Hana 打印机）仍用原生 switcher 的点击增强。
+            return onSwitcherClick(screen, click, doubleClick);
+        }
+
+        ConfigScreenState state = STATES.get(screen);
+
+        if (state == null || !state.ready || state.layout == null) {
+            return false;
+        }
+
+        int mouseX = (int) click.x();
+        int mouseY = (int) click.y();
+        int[] b = modSwitcherBounds(state);
+
+        boolean inButton = mouseX >= b[0] && mouseX <= b[0] + b[2]
+                && mouseY >= b[1] && mouseY <= b[1] + b[3];
+
+        if (inButton) {
+            state.modSwitcherOpen = !state.modSwitcherOpen;
+            state.modSwitcherScroll = 0;
+
+            if (state.searchField != null) {
+                state.searchField.setFocused(false);
+            }
+
+            state.searchActive = false;
+            // 本次按下被菜单消费，松手事件也必须吞掉，否则 MaLiLib 会在
+            // mouseReleased 阶段把这次释放分发给被点位置的配置项。
+            state.modSwitcherSwallowRelease = true;
+            return true;
+        }
+
+        if (!state.modSwitcherOpen) {
+            // 本次按下不归菜单处理：清掉可能残留的标记，避免误吞下一次释放。
+            state.modSwitcherSwallowRelease = false;
+            return false;
+        }
+
+        // 展开态：列表内点击选中模组，列表外点击仅关闭；两种都消费事件，防止穿透。
+        List<ModTree.ModEntry> entries = ModTree.snapshot();
+        int[] lb = modSwitcherListBounds(state, entries.size());
+
+        if (mouseX >= lb[0] && mouseX <= lb[0] + lb[2]
+                && mouseY >= lb[1] && mouseY <= lb[1] + lb[3]) {
+            int row = (mouseY - lb[1] - 1) / MOD_SWITCHER_ROW_H + state.modSwitcherScroll;
+
+            if (row >= 0 && row < entries.size()) {
+                state.modSwitcherOpen = false;
+                ModTree.ModEntry entry = entries.get(row);
+                GuiBase target = entry.info().configScreenSupplier().get();
+
+                if (target != null) {
+                    SUPPRESS_AUTO_SCROLL_MOD = entry.info().modId();
+                    prepareTargetGui(target, -1);
+                    GuiBase.openGui(target);
+                }
+            }
+
+            // 打开新界面后这次释放属于切换动作，不能落到新界面的配置项上。
+            state.modSwitcherSwallowRelease = true;
+            return true;
+        }
+
+        state.modSwitcherOpen = false;
+        state.modSwitcherSwallowRelease = true;
+        return true;
+    }
+
+    /**
+     * 释放事件处理：与 {@link #onModSwitcherClick} 成对。菜单消费了本次按下时，
+     * 对应的释放也必须吞掉——MaLiLib 的配置项（开关、按钮、滑块）真正触发动作
+     * 发生在 mouseReleased 阶段，只拦 mouseClicked 仍会穿透到工作区。
+     */
+    public static boolean onModSwitcherReleased(GuiBase screen) {
+        if (!hasLayout(screen)) {
+            return false;
+        }
+
+        ConfigScreenState state = STATES.get(screen);
+
+        if (state == null || !state.ready) {
+            return false;
+        }
+
+        if (state.modSwitcherSwallowRelease) {
+            state.modSwitcherSwallowRelease = false;
+            return true;
+        }
+
+        return false;
+    }
+
+    /** 展开态下滚轮只滚动模组列表，不穿透到工作区配置列表。 */
+    public static boolean onModSwitcherScroll(GuiBase screen, double mouseX, double mouseY,
+                                              double horizontal, double vertical) {
+        if (!hasLayout(screen)) {
+            return onSwitcherScroll(screen, mouseX, mouseY, horizontal, vertical);
+        }
+
+        ConfigScreenState state = STATES.get(screen);
+
+        if (state == null || !state.ready || !state.modSwitcherOpen) {
+            return false;
+        }
+
+        List<ModTree.ModEntry> entries = ModTree.snapshot();
+        int[] lb = modSwitcherListBounds(state, entries.size());
+
+        if (mouseX < lb[0] || mouseX > lb[0] + lb[2]
+                || mouseY < lb[1] || mouseY > lb[1] + lb[3]) {
+            return false;
+        }
+
+        int maxScroll = Math.max(0, entries.size() - MOD_SWITCHER_MAX_VISIBLE);
+        state.modSwitcherScroll = Math.max(0, Math.min(maxScroll,
+                state.modSwitcherScroll - (int) Math.signum(vertical)));
         return true;
     }
 
