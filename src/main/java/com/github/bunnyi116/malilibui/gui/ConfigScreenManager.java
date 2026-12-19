@@ -65,14 +65,12 @@ public final class ConfigScreenManager {
     private static final String HANA_PRINTER_MOD_ID = "litematica-printer";
     /** r1 起外层包装模组的 id；子模组仍是 litematica-printer，这里一并识别。 */
     private static final String HANA_PRINTER_WRAPPER_MOD_ID = "litematica-printer-wrapper";
-    /** beta 版本线：beta29 起为新 UI；bunnyi 用 1.2.4-bunnyi116，不含 beta 标记。 */
-    private static final String HANA_BETA_MARKER = "beta";
-    private static final int HANA_BETA_MIN = 29;
-    /** dev 版本线：dev446 是最后一个旧 UI 版，dev447 及以后按新 UI 处理。 */
-    private static final String HANA_DEV_MARKER = "dev";
-    private static final int HANA_DEV_LAST = 446;
-    /** r 版本线：新版号形如 0.7.2.1-Hana-r1，-hana-r 后跟数字即为新 UI。 */
-    private static final String HANA_R_MARKER = "-hana-r";
+    /**
+     * Hana 新 UI 独有的类。用它区分「新 UI / 旧 UI」，不靠版本号数字：
+     * 版本线从 beta → dev → r → RC 不断变化，靠 beta29/dev447/-hana-r 这类
+     * 规则每次出新版本线都要改；而新 UI 的类名从 r1 到 RC13 始终一致。
+     */
+    private static final String HANA_NEW_UI_CLASS = "me.aleksilassila.litematica.printer.gui.WorkspaceLayout";
     private static Boolean hanaPrinterDetected;
     private static String ACTIVE_MOD_ID;
     private static GuiBase ACTIVE_CONFIG_SCREEN;
@@ -337,63 +335,39 @@ public final class ConfigScreenManager {
     }
 
     /**
-     * 判断装的是否为需要排除的 Hana 新 UI 打印机，三条版本线：
-     * beta+数字 >= 29、dev+数字 > 446、或 -hana-r+数字（r1/r2…）。
-     * beta29/30/31…、dev447+、r1+ 命中；旧 Hana(beta25…)、dev446 及更早、
-     * bunnyi(1.2.4-bunnyi116) 不会。结果缓存，因为游戏进程内 mod 版本不变。
+     * 判断装的是否为需要适配的 Hana 新 UI 打印机。两个条件同时满足：
+     *   1) 版本号含 "hana"（大小写不敏感）——认 Hana 分支，排除 bunnyi(1.2.4-bunnyi116)、
+     *      原版(3.2.3) 等同名 mod；r1 是 0.7.2.1-Hana-r1、RC13 是 Hana-RC13，都命中。
+     *   2) 新 UI 独有类 {@link #HANA_NEW_UI_CLASS} 存在——认新 UI，排除旧版 Hana
+     *      (beta25/dev446 等旧 UI 无此类)，交给 Philia UI 常规接管。
+     *
+     * <p>不依赖 beta/dev/r 这类会随版本线变化的数字规则，Hana 以后改版号格式也不会失效。
+     * 结果缓存，因为游戏进程内 mod 集合与版本不变。</p>
      */
     public static boolean isHanaPrinterInstalled() {
         if (hanaPrinterDetected == null) {
-            hanaPrinterDetected = FabricLoader.getInstance().getAllMods().stream()
+            boolean hanaVersion = FabricLoader.getInstance().getAllMods().stream()
                     .filter(container -> isHanaPrinterModId(container.getMetadata().getId()))
-                    .map(container -> isNewUiHanaVersion(
-                            container.getMetadata().getVersion().getFriendlyString()))
-                    .reduce(false, (a, b) -> a || b);
+                    .map(container -> container.getMetadata().getVersion().getFriendlyString())
+                    .filter(version -> version != null
+                            && version.toLowerCase(Locale.ROOT).contains("hana"))
+                    .findAny()
+                    .isPresent();
+
+            hanaPrinterDetected = hanaVersion && hasHanaNewUiClass();
         }
 
         return hanaPrinterDetected;
     }
 
-    /**
-     * 取标记（beta/dev）后紧跟的数字，没有则返回 -1。
-     * 版本号统一小写，bunnyi 的 "bunnyi116" 不含 beta/dev 标记，不会被误判。
-     */
-    private static int versionNumberAfter(String version, String marker) {
-        int at = version.indexOf(marker);
-
-        if (at < 0) {
-            return -1;
-        }
-
-        int start = at + marker.length();
-        int end = start;
-
-        while (end < version.length() && Character.isDigit(version.charAt(end))) {
-            end++;
-        }
-
-        if (end == start) {
-            return -1;
-        }
-
+    /** 新 UI 独有类是否存在；加载不到即旧 UI 或未安装，不误判其它打印机分支。 */
+    private static boolean hasHanaNewUiClass() {
         try {
-            return Integer.parseInt(version.substring(start, end));
-        } catch (NumberFormatException e) {
-            return -1;
-        }
-    }
-
-    /** beta 数字 >= 29、dev 数字 > 446、或带 -hana-r+数字，即为需要排除的新 UI。 */
-    private static boolean isNewUiHanaVersion(String version) {
-        if (version == null) {
+            Class.forName(HANA_NEW_UI_CLASS, false, ConfigScreenManager.class.getClassLoader());
+            return true;
+        } catch (Throwable ignored) {
             return false;
         }
-
-        String lower = version.toLowerCase(Locale.ROOT);
-
-        return versionNumberAfter(lower, HANA_BETA_MARKER) >= HANA_BETA_MIN
-                || versionNumberAfter(lower, HANA_DEV_MARKER) > HANA_DEV_LAST
-                || versionNumberAfter(lower, HANA_R_MARKER) >= 0;
     }
 
     public static boolean isUnstyledPrinterScreen(GuiBase screen) {

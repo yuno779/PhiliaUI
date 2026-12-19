@@ -27,6 +27,9 @@ public final class ModTree {
     /** ModMenu 入口点收集结果缓存；模组集合运行期固定，只算一次，避免每帧构造界面。 */
     private static List<ModInfo> modMenuCache;
 
+    /** modId -> 配置界面类名，用于按界面类去重；空串表示创建失败、回退 modId 去重。 */
+    private static final Map<String, String> SCREEN_CLASS_CACHE = new LinkedHashMap<>();
+
     private ModTree() {
     }
 
@@ -64,9 +67,58 @@ public final class ModTree {
             byId.putIfAbsent(info.modId(), new ModEntry(info, tabsFor(info.modId())));
         }
 
+        // 同一个配置界面可能被多个 modId 暴露（多版本 jar 的外层 wrapper + 嵌套子模组，
+        // 如 wuhuclient / wuhuclient-1_21_11，或 ommc 的 compat 入口）。按 modId 去重
+        // 挡不住这种，会出现两条指向同一页面的条目。这里按 supplier 实际创建出的界面类
+        // 再合并一次，只保留每个界面类的第一条（列表已按 modId 顺序，保留稳定的那个）。
         List<ModEntry> entries = new ArrayList<>(byId.values());
-        entries.sort(Comparator.comparing(entry -> entry.info().modName(), String.CASE_INSENSITIVE_ORDER));
-        return entries;
+        Map<String, ModEntry> byScreenClass = new LinkedHashMap<>();
+
+        for (ModEntry entry : entries) {
+            String screenClass = screenClassOf(entry.info());
+
+            if (screenClass == null) {
+                // 拿不到界面类时退回 modId，至少保证原有去重行为。
+                byScreenClass.putIfAbsent("id:" + entry.info().modId(), entry);
+            } else {
+                byScreenClass.putIfAbsent(screenClass, entry);
+            }
+        }
+
+        List<ModEntry> deduped = new ArrayList<>(byScreenClass.values());
+        deduped.sort(Comparator.comparing(entry -> entry.info().modName(), String.CASE_INSENSITIVE_ORDER));
+        return deduped;
+    }
+
+    /**
+     * 取该模组配置界面 supplier 实际创建出的类名，用作"同一页面"的去重键。
+     * 只创建一次并缓存；创建失败返回 null，回退到 modId 去重。
+     */
+    private static String screenClassOf(ModInfo info) {
+        String cached = SCREEN_CLASS_CACHE.get(info.modId());
+
+        if (cached != null) {
+            return cached.isEmpty() ? null : cached;
+        }
+
+        String className = null;
+
+        try {
+            Supplier<GuiBase> supplier = info.configScreenSupplier();
+
+            if (supplier != null) {
+                GuiBase screen = supplier.get();
+
+                if (screen != null) {
+                    className = screen.getClass().getName();
+                }
+            }
+        } catch (Throwable ignored) {
+            // 创建失败不能影响列表，退回 modId 去重。
+        }
+
+        SCREEN_CLASS_CACHE.put(info.modId(), className == null ? "" : className);
+        return className;
     }
 
     /**

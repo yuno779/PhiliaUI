@@ -3,6 +3,17 @@
 所有显著的变更都会记录在这个文件中，遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 规范。
 本项目的版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+### 2.2fix10-dev3 · 2026-12-19
+
+#### Hana 打印机适配版本无关化 + 切换器重复条目修复
+
+- Hana 打印机适配不再依赖易变的版本号数字规则：
+  - 旧逻辑靠 `beta>=29 / dev>446 / -hana-r` 判断新 UI，Hana 改用 `Hana-RC13` 这类版本号后全部失效；
+  - 新逻辑改为「版本号含 hana（认 Hana 分支，排除 bunnyi / 原版）+ 新 UI 独有类 `WorkspaceLayout` 存在（认新 UI，排除旧版 Hana）」，Hana 以后改版号格式也不会失效。
+  - 经比对 Hana r1 与 RC13 的 UI 类结构、方法名与配色常量完全一致，适配对 RC13 直接生效。
+- 左侧栏 / 自绘切换菜单去重：同一个配置界面被多个 modId 暴露时（如 `wuhuclient` + `wuhuclient-1_21_11`、`ommc` 的 compat 入口），原来按 modId 去重挡不住，会出现两条指向同一页面的条目；现在按 supplier 实际创建的界面类再合并一次，只保留一条。
+- 适配隔离：Hana 配色 mixin 仅注入 printer 专属类、且全部受 `isHanaPrinterInstalled()` 门控，其它打印机与 masa 模组不受影响。
+
 ### 2.2fix10-dev2 · 2026-12-13
 
 #### 自绘模组切换菜单 + 全版本同步 + 26.4 适配
